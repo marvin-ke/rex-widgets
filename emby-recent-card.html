@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="rex-widget" content="type=full-width; height=560">
+<title>Emby 最近更新</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; background: transparent; }
+  body { font-family: -apple-system, "PingFang SC", sans-serif; color: #2e2a3a; }
+  button { font: inherit; cursor: pointer; }
+  button:focus-visible { outline: 3px solid #3b82f6; outline-offset: -3px; }
+  .card { position: relative; width: 100%; height: 560px; overflow: hidden;
+    background: rgba(255,255,255,.55); border: 1px solid rgba(59,130,246,.16);
+    border-radius: 18px; padding: 16px 16px 12px; }
+  .top { display: flex; align-items: center; color: #2563eb; }
+  .top svg { display: block; }
+  .kicker { margin-left: 7px; font-size: 12px; font-weight: 700;
+    letter-spacing: 1.5px; color: #2563eb; }
+  .hero { margin: 8px 0 2px; font-size: 22px; font-weight: 800; line-height: 1.25;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sub { margin: 0 0 12px; font-size: 13px; color: #64748b;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .grid { display: flex; flex-wrap: wrap; margin: 0 -5px; }
+  .cell { width: 33.333%; padding: 0 5px 12px; }
+  .poster { position: relative; overflow: hidden; border-radius: 10px; background: #e2e8f0; }
+  .art { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; }
+  img:not([src]) { visibility: hidden; }
+  .badge { position: absolute; top: 6px; left: 6px; max-width: calc(100% - 12px);
+    padding: 2px 8px; pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    background: rgba(15,23,42,.78); border-radius: 99px; color: #fff;
+    font-size: 11px; font-weight: 600; line-height: 1.5; }
+  .time-pill { position: absolute; right: 6px; bottom: 6px; padding: 2px 7px; pointer-events: none;
+    background: rgba(37,99,235,.86); border-radius: 99px; color: #fff;
+    font-size: 10px; font-weight: 600; line-height: 1.5; }
+  .open { position: absolute; left: 0; top: 0; width: 100%; height: 100%;
+    border: 0; background: transparent; color: transparent; }
+  .open:disabled { cursor: default; }
+  .title { margin: 6px 0 0; font-size: 13px; font-weight: 600; line-height: 1.3;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .meta { margin: 2px 0 0; font-size: 11px; line-height: 1.35; color: #64748b;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .foot { position: absolute; left: 16px; right: 16px; bottom: 10px;
+    font-size: 11px; color: #94a3b8; }
+  .empty { position: absolute; left: 16px; right: 16px; top: 110px;
+    font-size: 15px; color: #94a3b8; text-align: center; }
+  .notice { position: absolute; left: 16px; right: 16px; bottom: 30px;
+    font-size: 12px; color: #dc2626; pointer-events: none; }
+
+  @media (prefers-color-scheme: dark) {
+    body { color: #f1f5f9; }
+    .card { background: rgba(255,255,255,.07); border-color: rgba(255,255,255,.10); }
+    .top, .kicker { color: #60a5fa; }
+    .sub, .meta { color: #94a3b8; }
+    .poster { background: #334155; }
+    .foot, .empty { color: #64748b; }
+    .notice { color: #fca5a5; }
+  }
+</style>
+</head>
+<body>
+<div class="card" id="card">
+  <div class="top">
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+    <span class="kicker">EMBY · 最近更新</span>
+  </div>
+  <p class="hero" id="hero">最近更新</p>
+  <p class="sub" id="sub"></p>
+  <div class="grid" id="grid"></div>
+  <div class="foot" id="foot"></div>
+  <div class="notice" id="notice"></div>
+  <div class="empty" id="empty">等待内容</div>
+</div>
+<script>
+(function () {
+  var api = window.RexWidget;
+  function el(id) { return document.getElementById(id); }
+
+  function parseMeta(item) {
+    var subRaw = String(item.subTitle || item.subtitle || item.episodeText || item.durationText || '').trim();
+    var descFirst = String(item.description || '').split('\n')[0] || '';
+    var ep = '';
+    var timeStr = '';
+
+    // 优先从 subTitle / subtitle 提取，例如 "第1季·第53集 · 2小时前" 或 "2026 · 1小时前入库"
+    if (subRaw) {
+      var parts = subRaw.split('·').map(function (s) { return s.trim(); }).filter(Boolean);
+      if (parts.length >= 2) {
+        var last = parts[parts.length - 1];
+        if (/(?:刚刚|分钟前|小时前|天前|入库|\d{2}-\d{2})/.test(last)) {
+          timeStr = last;
+          ep = parts.slice(0, parts.length - 1).join('·');
+        } else {
+          ep = subRaw;
+        }
+      } else {
+        ep = subRaw;
+      }
+    }
+
+    // 兜底从 description 首行提取 "最新：第1季·第53集 - xxx"
+    if (!ep && descFirst) {
+      var m = /最新[：:]\s*([^\s-]+)/.exec(descFirst);
+      if (m) ep = m[1];
+    }
+
+    // 如果还是没有，用 releaseDate
+    if (!ep && item.releaseDate) {
+      ep = String(item.releaseDate).slice(0, 10);
+    }
+
+    return { ep: ep, timeStr: timeStr, fullSub: subRaw || ep };
+  }
+
+  function cell(item, info) {
+    var wrap = document.createElement('div');
+    wrap.className = 'cell';
+
+    var poster = document.createElement('div');
+    poster.className = 'poster';
+
+    var img = document.createElement('img');
+    img.className = 'art';
+    img.setAttribute('alt', '');
+    var token = item.posterPath || item.detailPoster || item.coverUrl || item.backdropPath;
+    if (token) img.setAttribute('src', token);
+    poster.appendChild(img);
+
+    if (info.ep) {
+      var b = document.createElement('span');
+      b.className = 'badge';
+      b.textContent = info.ep;
+      poster.appendChild(b);
+    }
+
+    if (info.timeStr) {
+      var tp = document.createElement('span');
+      tp.className = 'time-pill';
+      tp.textContent = info.timeStr;
+      poster.appendChild(tp);
+    }
+
+    var open = document.createElement('button');
+    open.className = 'open';
+    open.setAttribute('type', 'button');
+    open.disabled = !api.canOpen('item', item.id);
+    open.setAttribute('aria-label', '打开' + (item.title || '详情'));
+    open.addEventListener('click', function () {
+      api.open('item', item.id).catch(function () {
+        el('notice').textContent = '暂时无法打开';
+      });
+    });
+    poster.appendChild(open);
+    wrap.appendChild(poster);
+
+    var title = document.createElement('p');
+    title.className = 'title';
+    title.textContent = item.title || '';
+    wrap.appendChild(title);
+
+    var meta = document.createElement('p');
+    meta.className = 'meta';
+    meta.textContent = info.fullSub;
+    meta.style.display = info.fullSub ? 'block' : 'none';
+    wrap.appendChild(meta);
+
+    return wrap;
+  }
+
+  function render() {
+    var page = api.content;
+    var items = page && page.items ? page.items.slice(0, 6) : [];
+    var total = page && page.items ? page.items.length : 0;
+    el('empty').style.display = items.length ? 'none' : 'block';
+    el('empty').textContent = page ? '暂无内容' : '等待内容';
+    el('notice').textContent = '';
+
+    var grid = el('grid');
+    while (grid.firstChild) grid.removeChild(grid.firstChild);
+    var infos = items.map(parseMeta);
+    items.forEach(function (item, i) { grid.appendChild(cell(item, infos[i])); });
+
+    var hero = 'Emby 最近更新';
+    var sub = '';
+    if (items.length) {
+      var first = items[0];
+      var firstInfo = infos[0];
+      hero = '《' + (first.title || '') + '》刚刚更新';
+      sub = firstInfo.fullSub ? ('最新：' + firstInfo.fullSub + ' · 共 ' + total + ' 部') : ('共 ' + total + ' 部最近更新');
+    }
+    el('hero').textContent = hero;
+    el('sub').textContent = sub;
+    el('sub').style.display = sub ? 'block' : 'none';
+    el('foot').textContent = total ? 'Emby 实时入库 · 共 ' + total + ' 部' : '';
+    resize();
+  }
+
+  function resize() {
+    var layout = api.layout || { width: 358, height: 560, fontScale: 1 };
+    el('card').style.height = layout.height + 'px';
+    var posterH = Math.max(90, Math.floor((layout.height - 242) / 2));
+    var posters = el('grid').getElementsByClassName('poster');
+    for (var i = 0; i < posters.length; i++) posters[i].style.height = posterH + 'px';
+  }
+
+  if (!api) { el('empty').textContent = '请用 Rex 宿主打开'; return; }
+  api.onContentChanged(render);
+  api.onLayoutChanged(resize);
+  resize();
+  render();
+})();
+</script>
+</body>
+</html>
