@@ -3,7 +3,7 @@ var WidgetMetadata = {
   title: "Emby 最近更新",
   description: "展示 Emby / Jellyfin 最近更新的剧集（含最新季集数与更新时间提示）及最近入库电影，支持关联 TMDB 直接在 Rex 点播",
   author: "marvin",
-  version: "1.0.1",
+  version: "1.0.2",
   requiredVersion: "0.0.1",
   globalParams: [
     {
@@ -29,13 +29,15 @@ var WidgetMetadata = {
     },
     {
       name: "dateDisplay",
-      title: "标题显示更新日期",
+      title: "标题显示更新时间",
       type: "enumeration",
-      value: "prefix",
+      value: "prefix_time",
       enumOptions: [
-        { title: "前置（12-27 · 片名，推荐防截断）", value: "prefix" },
-        { title: "后置（片名 · 12-27）", value: "suffix" },
-        { title: "不显示日期", value: "none" },
+        { title: "前置含时分（12-27 09:35 · 片名，推荐）", value: "prefix_time" },
+        { title: "前置仅日期（12-27 · 片名）", value: "prefix" },
+        { title: "后置含时分（片名 · 12-27 09:35）", value: "suffix_time" },
+        { title: "后置仅日期（片名 · 12-27）", value: "suffix" },
+        { title: "不显示时间", value: "none" },
       ],
     },
   ],
@@ -132,30 +134,36 @@ function getBaseConfig(params) {
   const serverUrl = String((params && params.serverUrl) || "").trim().replace(/\/+$/, "");
   const apiKey = String((params && params.apiKey) || "").trim();
   const userId = String((params && params.userId) || "").trim();
-  const dateDisplay = String((params && params.dateDisplay) || "prefix").trim();
+  const dateDisplay = String((params && params.dateDisplay) || "prefix_time").trim();
   if (!serverUrl || !apiKey) {
     throw new Error("请先在模块设置中填写 Emby 服务器地址和 API Key");
   }
   return { serverUrl, apiKey, userId, dateDisplay };
 }
 
-function formatMonthDay(isoStr) {
+function formatDateTimeStamp(isoStr, withTime) {
   if (!isoStr) return "";
   const t = new Date(isoStr);
   if (Number.isNaN(t.getTime())) {
-    const m = String(isoStr).match(/\d{4}-(\d{2}-\d{2})/);
-    return m ? m[1] : "";
+    const m = String(isoStr).match(/\d{4}-(\d{2}-\d{2})(?:T(\d{2}:\d{2}))?/);
+    if (!m) return "";
+    return withTime && m[2] ? `${m[1]} ${m[2]}` : m[1];
   }
   const mm = String(t.getMonth() + 1).padStart(2, "0");
   const dd = String(t.getDate()).padStart(2, "0");
-  return `${mm}-${dd}`;
+  if (!withTime) return `${mm}-${dd}`;
+  const hh = String(t.getHours()).padStart(2, "0");
+  const mi = String(t.getMinutes()).padStart(2, "0");
+  return `${mm}-${dd} ${hh}:${mi}`;
 }
 
 function formatTitleWithDate(title, isoStr, mode) {
-  const md = formatMonthDay(isoStr);
-  if (!md || mode === "none") return title;
-  if (mode === "suffix") return `${title} · ${md}`;
-  return `${md} · ${title}`;
+  if (mode === "none") return title;
+  const withTime = mode === "prefix_time" || mode === "suffix_time";
+  const stamp = formatDateTimeStamp(isoStr, withTime);
+  if (!stamp) return title;
+  if (mode === "suffix" || mode === "suffix_time") return `${title} · ${stamp}`;
+  return `${stamp} · ${title}`;
 }
 
 async function resolveUserId(cfg) {
