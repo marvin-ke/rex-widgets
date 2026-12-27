@@ -3,7 +3,7 @@ var WidgetMetadata = {
   title: "Emby 最近更新",
   description: "展示 Emby / Jellyfin 最近更新的剧集（含最新季集数与更新时间提示）及最近入库电影，支持关联 TMDB 直接在 Rex 点播",
   author: "marvin",
-  version: "1.0.0",
+  version: "1.0.1",
   requiredVersion: "0.0.1",
   globalParams: [
     {
@@ -26,6 +26,17 @@ var WidgetMetadata = {
       type: "input",
       value: "",
       placeholder: "留空自动获取第一个用户",
+    },
+    {
+      name: "dateDisplay",
+      title: "标题显示更新日期",
+      type: "enumeration",
+      value: "prefix",
+      enumOptions: [
+        { title: "前置（12-27 · 片名，推荐防截断）", value: "prefix" },
+        { title: "后置（片名 · 12-27）", value: "suffix" },
+        { title: "不显示日期", value: "none" },
+      ],
     },
   ],
   modules: [
@@ -121,10 +132,30 @@ function getBaseConfig(params) {
   const serverUrl = String((params && params.serverUrl) || "").trim().replace(/\/+$/, "");
   const apiKey = String((params && params.apiKey) || "").trim();
   const userId = String((params && params.userId) || "").trim();
+  const dateDisplay = String((params && params.dateDisplay) || "prefix").trim();
   if (!serverUrl || !apiKey) {
     throw new Error("请先在模块设置中填写 Emby 服务器地址和 API Key");
   }
-  return { serverUrl, apiKey, userId };
+  return { serverUrl, apiKey, userId, dateDisplay };
+}
+
+function formatMonthDay(isoStr) {
+  if (!isoStr) return "";
+  const t = new Date(isoStr);
+  if (Number.isNaN(t.getTime())) {
+    const m = String(isoStr).match(/\d{4}-(\d{2}-\d{2})/);
+    return m ? m[1] : "";
+  }
+  const mm = String(t.getMonth() + 1).padStart(2, "0");
+  const dd = String(t.getDate()).padStart(2, "0");
+  return `${mm}-${dd}`;
+}
+
+function formatTitleWithDate(title, isoStr, mode) {
+  const md = formatMonthDay(isoStr);
+  if (!md || mode === "none") return title;
+  if (mode === "suffix") return `${title} · ${md}`;
+  return `${md} · ${title}`;
 }
 
 async function resolveUserId(cfg) {
@@ -227,11 +258,12 @@ async function fetchRecentEpisodeItems(cfg, uid, targetCount, page) {
     const backdropPath = buildEmbyImageUrl(cfg, sid, "backdrop");
     const dateStr = String(ep.DateCreated || series.PremiereDate || "").slice(0, 10);
 
+    const rawTitle = String(ep.SeriesName || series.Name || ep.Name || "未知剧集");
     return {
       id: tmdbId ? String(tmdbId) : `emby_tv_${sid}`,
       type: tmdbId ? "tmdb" : "url",
       mediaType: "tv",
-      title: String(ep.SeriesName || series.Name || ep.Name || "未知剧集"),
+      title: formatTitleWithDate(rawTitle, ep.DateCreated || ep.PremiereDate, cfg.dateDisplay),
       subTitle,
       releaseDate: dateStr,
       posterPath,
@@ -265,11 +297,12 @@ async function fetchRecentMovieItems(cfg, uid, limit, page) {
     if (year) subParts.push(year);
     if (relTime) subParts.push(`${relTime}入库`);
 
+    const rawTitle = String(m.Name || "未知电影");
     return {
       id: tmdbId ? String(tmdbId) : `emby_movie_${mid}`,
       type: tmdbId ? "tmdb" : "url",
       mediaType: "movie",
-      title: String(m.Name || "未知电影"),
+      title: formatTitleWithDate(rawTitle, m.DateCreated || m.PremiereDate, cfg.dateDisplay),
       subTitle: subParts.join(" · ") || "最新入库",
       releaseDate: String(m.PremiereDate || m.DateCreated || "").slice(0, 10),
       posterPath: buildEmbyImageUrl(cfg, mid, "primary"),
