@@ -3,7 +3,7 @@ var WidgetMetadata = {
   title: "Emby 最近更新",
   description: "展示 Emby / Jellyfin 最近更新的剧集（含最新季集数与更新时间提示）及最近入库电影，支持关联 TMDB 直接在 Rex 点播",
   author: "marvin",
-  version: "1.0.2",
+  version: "1.0.3",
   requiredVersion: "0.0.1",
   globalParams: [
     {
@@ -31,9 +31,10 @@ var WidgetMetadata = {
       name: "dateDisplay",
       title: "标题显示更新时间",
       type: "enumeration",
-      value: "prefix_time",
+      value: "newline_time",
       enumOptions: [
-        { title: "前置含时分（12-27 09:35 · 片名，推荐）", value: "prefix_time" },
+        { title: "换行两行（片名 ↵ 12-27 09:35）", value: "newline_time" },
+        { title: "前置含时分（12-27 09:35 · 片名）", value: "prefix_time" },
         { title: "前置仅日期（12-27 · 片名）", value: "prefix" },
         { title: "后置含时分（片名 · 12-27 09:35）", value: "suffix_time" },
         { title: "后置仅日期（片名 · 12-27）", value: "suffix" },
@@ -134,7 +135,7 @@ function getBaseConfig(params) {
   const serverUrl = String((params && params.serverUrl) || "").trim().replace(/\/+$/, "");
   const apiKey = String((params && params.apiKey) || "").trim();
   const userId = String((params && params.userId) || "").trim();
-  const dateDisplay = String((params && params.dateDisplay) || "prefix_time").trim();
+  const dateDisplay = String((params && params.dateDisplay) || "newline_time").trim();
   if (!serverUrl || !apiKey) {
     throw new Error("请先在模块设置中填写 Emby 服务器地址和 API Key");
   }
@@ -159,9 +160,10 @@ function formatDateTimeStamp(isoStr, withTime) {
 
 function formatTitleWithDate(title, isoStr, mode) {
   if (mode === "none") return title;
-  const withTime = mode === "prefix_time" || mode === "suffix_time";
+  const withTime = mode === "newline_time" || mode === "prefix_time" || mode === "suffix_time";
   const stamp = formatDateTimeStamp(isoStr, withTime);
   if (!stamp) return title;
+  if (mode === "newline_time") return `${title}\n${stamp}`;
   if (mode === "suffix" || mode === "suffix_time") return `${title} · ${stamp}`;
   return `${stamp} · ${title}`;
 }
