@@ -3,7 +3,7 @@ var WidgetMetadata = {
   title: "Emby 最近更新",
   description: "展示 Emby / Jellyfin 最近更新的剧集（含最新季集数与更新时间提示）及最近入库电影，支持关联 TMDB 直接在 Rex 点播",
   author: "marvin",
-  version: "1.0.3",
+  version: "1.0.4",
   requiredVersion: "0.0.1",
   globalParams: [
     {
@@ -29,16 +29,14 @@ var WidgetMetadata = {
     },
     {
       name: "dateDisplay",
-      title: "标题显示更新时间",
+      title: "时间显示样式",
       type: "enumeration",
-      value: "newline_time",
+      value: "split_year_time",
       enumOptions: [
-        { title: "换行两行（片名 ↵ 12-27 09:35）", value: "newline_time" },
+        { title: "两行分栏（一行 片名 · 年份 / 二行 12-25 09:30）", value: "split_year_time" },
         { title: "前置含时分（12-27 09:35 · 片名）", value: "prefix_time" },
-        { title: "前置仅日期（12-27 · 片名）", value: "prefix" },
         { title: "后置含时分（片名 · 12-27 09:35）", value: "suffix_time" },
-        { title: "后置仅日期（片名 · 12-27）", value: "suffix" },
-        { title: "不显示时间", value: "none" },
+        { title: "仅年份（原版：片名 / 2026-12-27）", value: "none" },
       ],
     },
   ],
@@ -135,7 +133,7 @@ function getBaseConfig(params) {
   const serverUrl = String((params && params.serverUrl) || "").trim().replace(/\/+$/, "");
   const apiKey = String((params && params.apiKey) || "").trim();
   const userId = String((params && params.userId) || "").trim();
-  const dateDisplay = String((params && params.dateDisplay) || "newline_time").trim();
+  const dateDisplay = String((params && params.dateDisplay) || "split_year_time").trim();
   if (!serverUrl || !apiKey) {
     throw new Error("请先在模块设置中填写 Emby 服务器地址和 API Key");
   }
@@ -158,14 +156,24 @@ function formatDateTimeStamp(isoStr, withTime) {
   return `${mm}-${dd} ${hh}:${mi}`;
 }
 
-function formatTitleWithDate(title, isoStr, mode) {
+function formatTitleWithDate(title, isoStr, mode, yearStr) {
+  if (mode === "split_year_time") {
+    return yearStr ? `${title} · ${yearStr}` : title;
+  }
   if (mode === "none") return title;
-  const withTime = mode === "newline_time" || mode === "prefix_time" || mode === "suffix_time";
+  const withTime = mode === "prefix_time" || mode === "suffix_time";
   const stamp = formatDateTimeStamp(isoStr, withTime);
   if (!stamp) return title;
-  if (mode === "newline_time") return `${title}\n${stamp}`;
   if (mode === "suffix" || mode === "suffix_time") return `${title} · ${stamp}`;
   return `${stamp} · ${title}`;
+}
+
+function formatReleaseDateField(isoStr, fallbackDateStr, mode) {
+  if (mode === "split_year_time") {
+    const mdhm = formatDateTimeStamp(isoStr, true);
+    if (mdhm) return mdhm;
+  }
+  return fallbackDateStr;
 }
 
 async function resolveUserId(cfg) {
@@ -269,13 +277,15 @@ async function fetchRecentEpisodeItems(cfg, uid, targetCount, page) {
     const dateStr = String(ep.DateCreated || series.PremiereDate || "").slice(0, 10);
 
     const rawTitle = String(ep.SeriesName || series.Name || ep.Name || "未知剧集");
+    const tvYear = String(series.ProductionYear || series.PremiereDate || ep.PremiereDate || ep.DateCreated || "").slice(0, 4);
+    const createdIso = ep.DateCreated || ep.PremiereDate || "";
     return {
       id: tmdbId ? String(tmdbId) : `emby_tv_${sid}`,
       type: tmdbId ? "tmdb" : "url",
       mediaType: "tv",
-      title: formatTitleWithDate(rawTitle, ep.DateCreated || ep.PremiereDate, cfg.dateDisplay),
+      title: formatTitleWithDate(rawTitle, createdIso, cfg.dateDisplay, tvYear),
       subTitle,
-      releaseDate: dateStr,
+      releaseDate: formatReleaseDateField(createdIso, dateStr, cfg.dateDisplay),
       posterPath,
       backdropPath,
       description: overview ? `${epTitle}\n${overview}` : epTitle,
@@ -308,13 +318,15 @@ async function fetchRecentMovieItems(cfg, uid, limit, page) {
     if (relTime) subParts.push(`${relTime}入库`);
 
     const rawTitle = String(m.Name || "未知电影");
+    const movieCreatedIso = m.DateCreated || m.PremiereDate || "";
+    const movieDateStr = String(m.PremiereDate || m.DateCreated || "").slice(0, 10);
     return {
       id: tmdbId ? String(tmdbId) : `emby_movie_${mid}`,
       type: tmdbId ? "tmdb" : "url",
       mediaType: "movie",
-      title: formatTitleWithDate(rawTitle, m.DateCreated || m.PremiereDate, cfg.dateDisplay),
+      title: formatTitleWithDate(rawTitle, movieCreatedIso, cfg.dateDisplay, year),
       subTitle: subParts.join(" · ") || "最新入库",
-      releaseDate: String(m.PremiereDate || m.DateCreated || "").slice(0, 10),
+      releaseDate: formatReleaseDateField(movieCreatedIso, movieDateStr, cfg.dateDisplay),
       posterPath: buildEmbyImageUrl(cfg, mid, "primary"),
       backdropPath: buildEmbyImageUrl(cfg, mid, "backdrop"),
       description: String(m.Overview || ""),
